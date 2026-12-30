@@ -39,16 +39,29 @@
           };
           # A fixed-output fetch would fail the entire build on a missing asset.
           # Defer the choice to launch time so Rust stays out of the fast path.
-          package = if self ? rev then
-            pkgs.writeShellScriptBin "mai-schedule" ''
+          # Only the launcher's own tools are needed to install this script.
+          launcher = builtins.derivation {
+            inherit system;
+            name = "mai-schedule";
+            builder = pkgs.runtimeShell;
+            args = [ "-ec" ''
+              ${pkgs.coreutils}/bin/mkdir -p "$out/bin"
+              printf '%s' "$script" > "$out/bin/mai-schedule"
+              ${pkgs.coreutils}/bin/chmod +x "$out/bin/mai-schedule"
+            '' ];
+            script = ''
+              #!${pkgs.runtimeShell}
               revision=${self.rev}
               system=${system}
               sourceFlake=path:${self.outPath}
               tools=${pkgs.lib.makeBinPath [ pkgs.coreutils pkgs.curlMinimal pkgs.gzip ]}
               caBundle=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
               ${builtins.readFile ./nix/launch.sh}
-            ''
-          else fromSource;
+            '';
+            preferLocalBuild = true;
+            allowSubstitutes = false;
+          };
+          package = if self ? rev then launcher // { meta.mainProgram = "mai-schedule"; } else fromSource;
         in
         {
           default = package;
