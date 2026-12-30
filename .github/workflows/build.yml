@@ -1,0 +1,87 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - system: x86_64-darwin
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - system: aarch64-darwin
+            runner: macos-15
+            target: aarch64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install musl
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Test release selection and source fallback
+        if: matrix.system == 'x86_64-linux'
+        run: bash nix/test-launch.sh
+      - name: Build and test
+        run: |
+          rustup target add "$TARGET"
+          cargo test --locked --release --target "$TARGET"
+          cargo build --locked --release --target "$TARGET"
+          binary="target/$TARGET/release/mai-schedule"
+          "$binary" --help
+          gzip -9nc "$binary" > "mai-schedule-$SYSTEM.gz"
+      - uses: actions/upload-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mai-schedule-${{ matrix.system }}
+          path: mai-schedule-${{ matrix.system }}.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: build-${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          pattern: mai-schedule-*
+          merge-multiple: true
+      - name: Publish binaries for this revision
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            exit 0
+          fi
+          sha256sum mai-schedule-{aarch64,x86_64}-{darwin,linux}.gz > SHA256SUMS
+          gh release create "$TAG" mai-schedule-*.gz SHA256SUMS \
+            --target "$GITHUB_SHA" --title "mai-schedule ${GITHUB_SHA:0:12}" \
+            --notes "Linux and macOS binaries for $GITHUB_SHA."

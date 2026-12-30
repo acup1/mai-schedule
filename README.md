@@ -19,7 +19,36 @@ Python-версия сохранена в ветке `python`.
 
 ## Запуск
 
-Нужен Rust 1.88 или новее:
+### Nix
+
+```bash
+nix run github:acup1/mai-schedule
+nix profile install github:acup1/mai-schedule
+```
+
+При первом запуске загрузчик скачивает из [GitHub Releases](https://github.com/acup1/mai-schedule/releases)
+бинарник для текущего коммита, системы и процессора. Поддерживаются Linux и macOS
+на x86‑64 и ARM64. Загрузчик проверяет SHA‑256 архива и запуск программы,
+затем сохраняет бинарник в `$XDG_CACHE_HOME/mai-schedule/bin` (по умолчанию
+`~/.cache/mai-schedule/bin`). Повторный запуск использует кеш.
+
+Если релиз ещё не готов, недоступен или не прошёл проверку, Nix сам собирает
+программу из исходников этой же ревизии. Для сборки нужен доступ к зависимостям
+или их локальные копии. При незакоммиченных изменениях Nix сразу использует
+локальные исходники.
+
+```bash
+nix run . -- --help
+nix run .#from-source -- --help
+nix build .#from-source
+```
+
+`nix build .` в чистом Git-репозитории создаёт загрузчик. Для установки
+самостоятельного бинарника из исходников используйте `nix profile install .#from-source`.
+
+### Cargo
+
+Для сборки через Cargo нужен Rust 1.88 или новее:
 
 ```bash
 cargo run --release -- --help
@@ -31,19 +60,6 @@ cargo run --release -- raw М3О-101БВ-26
 ```bash
 cargo install --path .
 mai-schedule --help
-```
-
-### Nix
-
-```bash
-nix run . -- --help
-nix profile install .
-```
-
-После публикации:
-
-```bash
-nix run github:acup1/mai-schedule -- raw М3О-101БВ-26
 ```
 
 ## TUI
@@ -136,8 +152,14 @@ dist/
 
 ## Разработка
 
+GitHub Actions собирает и тестирует все четыре варианта в pull request и
+при каждом push в `main`. После успешной сборки в `main` публикуется релиз
+`build-<полный SHA коммита>` с архивами `mai-schedule-<система Nix>.gz`
+и файлом `SHA256SUMS`. Сборки Linux используют musl.
+
 ```bash
 cargo check
 cargo test
 cargo clippy --all-targets -- -D warnings
+bash nix/test-launch.sh
 ```
