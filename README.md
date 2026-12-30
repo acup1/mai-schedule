@@ -19,7 +19,7 @@ Python-версия сохранена в ветке `python`.
 
 ## Запуск
 
-Нужен Rust 1.85 или новее:
+Нужен Rust 1.88 или новее:
 
 ```bash
 cargo run --release -- --help

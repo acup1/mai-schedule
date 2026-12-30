@@ -9,9 +9,11 @@ use std::time::Duration as StdDuration;
 
 use chrono::Duration as ChronoDuration;
 use terminalib::{
-    CellStyle, KEY_DOWN, KEY_FAIL, KEY_LEFT, KEY_RIGHT, KEY_UP, Rgb, WindowManager,
-    terminal::Terminal,
+    CellStyle, KEY_DOWN, KEY_FAIL, KEY_LEFT, KEY_PASTE, KEY_RIGHT, KEY_UP, Rgb, WindowManager,
+    framebuffer::grapheme_width,
+    terminal::{Terminal, associated_key_text},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::client::MaiScheduleClient;
 use crate::models::{Lesson, is_exam, is_lab};
@@ -25,14 +27,13 @@ const MUTED: Rgb = Rgb::new(126, 140, 156);
 const SELECTED_BG: Rgb = Rgb::new(35, 55, 72);
 const MATCH: Rgb = Rgb::new(250, 204, 21);
 const RETRY_DELAY: StdDuration = StdDuration::from_secs(1);
-const ESCAPE_CONTINUATION_TIMEOUT_MS: u64 = 25;
-const ESCAPE_CONTINUATION_READS: usize = 2;
 const EXIT_MESSAGE: &str = "Выход отменён";
 
 #[derive(Debug, Eq, PartialEq)]
 enum Input {
     Key(i32),
     Text(String),
+    Paste(String),
     PageUp,
     PageDown,
 }
@@ -51,6 +52,7 @@ enum ScreenResult<T> {
 
 pub fn run_tui(client: &MaiScheduleClient, group: Option<&str>) -> AppResult<()> {
     let mut terminal = Terminal::wannajustwork()?;
+    terminal.enable_bracketed_paste()?;
     let mut windows = WindowManager::new();
     if let Some(group) = group {
         let group = group.to_owned();
@@ -228,7 +230,7 @@ fn choose(
                 select_first_match(items, &search, &mut selected, &mut status);
             }
             Input::Key(10 | 13) if searching => searching = false,
-            Input::Text(text) if searching => {
+            Input::Text(text) | Input::Paste(text) if searching => {
                 search.push_str(&text);
                 select_first_match(items, &search, &mut selected, &mut status);
             }
@@ -357,7 +359,7 @@ fn browse_schedule(
                 );
             }
             Input::Key(10 | 13) if searching => searching = false,
-            Input::Text(text) if searching => {
+            Input::Text(text) | Input::Paste(text) if searching => {
                 search.push_str(&text);
                 update_content_match(
                     &content,
@@ -587,13 +589,13 @@ fn draw(
     window.posprint_styled(
         0,
         2,
-        truncate(title, available),
+        fit_line(title, available, false),
         CellStyle::foreground(title_color),
     );
     window.posprint_styled(
         1,
         2,
-        truncate(subtitle, available),
+        fit_line(subtitle, available, false),
         CellStyle::foreground(TEXT),
     );
     window.posprint_styled(
@@ -611,7 +613,6 @@ fn draw(
         .take(body_height)
         .enumerate()
     {
-        let text = truncate(line, available);
         let style = if selected == Some(index) {
             CellStyle::new(Some(TEXT), Some(SELECTED_BG))
         } else if !query.is_empty() && line.to_lowercase().contains(&query.to_lowercase()) {
@@ -624,11 +625,7 @@ fn draw(
         } else {
             CellStyle::foreground(TEXT)
         };
-        let printed = if selected == Some(index) {
-            format!("{text:<available$}")
-        } else {
-            text
-        };
+        let printed = fit_line(line, available, selected == Some(index));
         window.posprint_styled(row as i32 + 3, 2, printed, style);
     }
     let separator_row = i32::from(height) - 2;
@@ -641,7 +638,7 @@ fn draw(
     window.posprint_styled(
         separator_row + 1,
         2,
-        truncate(footer, available),
+        fit_line(footer, available, false),
         CellStyle::foreground(MUTED),
     );
     windows.render_windows(terminal)?;
@@ -650,62 +647,37 @@ fn draw(
 
 fn read_input(terminal: &mut Terminal) -> io::Result<Input> {
     let key = terminal.get_key(100, false)?;
-    let mut bytes = terminal_input_bytes(terminal);
-    if bytes == b"\x1b" {
-        for _ in 0..ESCAPE_CONTINUATION_READS {
-            terminal.get_key(ESCAPE_CONTINUATION_TIMEOUT_MS, false)?;
-            let continuation = terminal_input_bytes(terminal);
-            if continuation.is_empty() {
-                break;
-            }
-            bytes.extend_from_slice(&continuation);
-            if decode_escape_sequence(&bytes).is_some() {
-                break;
-            }
-        }
+    if key == KEY_PASTE {
+        let mut text = terminal.take_paste().unwrap_or_default();
+        text.retain(|ch| !ch.is_control());
+        return Ok(Input::Paste(text));
     }
-    Ok(decode_input(&bytes, key))
-}
-
-fn terminal_input_bytes(terminal: &Terminal) -> Vec<u8> {
     let count = *terminal.readed.lock().expect("input length lock poisoned");
-    let buffer = *terminal
+    let buffer = terminal
         .reading_buffer
         .lock()
         .expect("input buffer lock poisoned");
-    buffer[..count].to_vec()
+    Ok(decode_input(&buffer[..count], key))
 }
 
 fn decode_input(bytes: &[u8], key: i32) -> Input {
-    if let Some(input) = decode_escape_sequence(bytes) {
-        return input;
-    }
-    if bytes == b"\x1b" {
-        return Input::Key(27);
-    }
-    if matches!(
-        key,
-        KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN | KEY_FAIL | 8 | 10 | 13 | 27 | 127
-    ) {
-        return Input::Key(key);
-    }
-    if let Ok(text) = std::str::from_utf8(bytes)
-        && !text.is_empty()
-    {
-        return Input::Text(text.to_owned());
-    }
-    Input::Key(key)
-}
-
-fn decode_escape_sequence(bytes: &[u8]) -> Option<Input> {
     match bytes {
-        b"\x1b[A" => Some(Input::Key(KEY_UP)),
-        b"\x1b[B" => Some(Input::Key(KEY_DOWN)),
-        b"\x1b[C" => Some(Input::Key(KEY_RIGHT)),
-        b"\x1b[D" => Some(Input::Key(KEY_LEFT)),
-        b"\x1b[5~" | b"\x1b[1;2A" => Some(Input::PageUp),
-        b"\x1b[6~" | b"\x1b[1;2B" => Some(Input::PageDown),
-        _ => None,
+        b"\x1b[5~" | b"\x1b[1;2A" => Input::PageUp,
+        b"\x1b[6~" | b"\x1b[1;2B" => Input::PageDown,
+        // Application cursor mode (SS3) uses different packets for the same arrows.
+        b"\x1bOA" => Input::Key(KEY_UP),
+        b"\x1bOB" => Input::Key(KEY_DOWN),
+        b"\x1bOC" => Input::Key(KEY_RIGHT),
+        b"\x1bOD" => Input::Key(KEY_LEFT),
+        [27, ..] => associated_key_text(bytes)
+            .filter(|text| text.chars().all(|ch| !ch.is_control()))
+            .map_or(Input::Key(key), Input::Text),
+        [] => Input::Key(KEY_FAIL),
+        [0..=31 | 127, ..] => Input::Key(key),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(text) => Input::Text(text.to_owned()),
+            Err(_) => Input::Key(KEY_FAIL),
+        },
     }
 }
 
@@ -764,16 +736,31 @@ fn center_scroll(index: usize, height: usize, length: usize) -> usize {
         .min(length.saturating_sub(height))
 }
 
-fn truncate(value: &str, width: usize) -> String {
-    let count = value.chars().count();
-    if count <= width {
-        return value.to_owned();
+fn fit_line(value: &str, width: usize, pad: bool) -> String {
+    if width == 0 {
+        return String::new();
     }
-    if width <= 1 {
-        return "…".chars().take(width).collect();
+    let mut result = String::new();
+    let mut used = 0;
+    let mut last_start = (0, 0);
+    for grapheme in value.graphemes(true) {
+        let cells = grapheme_width(grapheme).max(1);
+        if used + cells > width {
+            if used == width {
+                result.truncate(last_start.0);
+                used = last_start.1;
+            }
+            result.push('…');
+            used += 1;
+            break;
+        }
+        last_start = (result.len(), used);
+        result.push_str(grapheme);
+        used += cells;
     }
-    let mut result: String = value.chars().take(width - 1).collect();
-    result.push('…');
+    if pad {
+        result.extend(std::iter::repeat_n(' ', width - used));
+    }
     result
 }
 
@@ -826,8 +813,18 @@ mod tests {
 
     #[test]
     fn arrow_sequences_are_not_mistaken_for_escape() {
-        assert_eq!(decode_input(b"\x1b[D", 27), Input::Key(KEY_LEFT));
-        assert_eq!(decode_input(b"\x1b[C", 27), Input::Key(KEY_RIGHT));
+        assert_eq!(decode_input(b"\x1b[D", KEY_LEFT), Input::Key(KEY_LEFT));
+        assert_eq!(decode_input(b"\x1bOC", KEY_FAIL), Input::Key(KEY_RIGHT));
         assert_eq!(decode_input(b"\x1b", 27), Input::Key(27));
+        assert_eq!(decode_input(b"\x1b[1;2A", KEY_UP), Input::PageUp);
+        assert_eq!(decode_input(b"\x1b[6~", KEY_FAIL), Input::PageDown);
+        assert!(!is_quit(&Input::Paste("q".into())));
+    }
+
+    #[test]
+    fn fits_complete_graphemes_to_terminal_cells() {
+        assert_eq!(fit_line("и\u{306}🙂", 4, true), "и\u{306}🙂 ");
+        assert_eq!(fit_line("и\u{306}🙂!", 3, true), "и\u{306}… ");
+        assert_eq!(fit_line("abc", 0, false), "");
     }
 }

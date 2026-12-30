@@ -2,7 +2,7 @@
 name = "mai-schedule"
 version = "2.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "CLI and TUI for the MAI student schedule"
 license = "GPL-3.0-or-later"
 
@@ -13,7 +13,8 @@ reqwest = { version = "0.12.24", default-features = false, features = ["blocking
 scraper = "0.24.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
-terminalib = { git = "https://github.com/acup1/terminalib.git", rev = "02753b98a940111464a1ba30b54ece1eb67b5167" }
+terminalib = { git = "https://github.com/acup1/terminalib.git", rev = "4de9f8ee9c15eecea58a2936c13eacc190b61ca7" }
+unicode-segmentation = "1.12"
 url = "2.5.7"
 
 [profile.release]

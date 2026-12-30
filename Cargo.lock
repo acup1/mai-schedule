@@ -626,6 +626,7 @@ dependencies = [
  "serde",
  "serde_json",
  "terminalib",
+ "unicode-segmentation",
  "url",
 ]
 
@@ -1280,10 +1281,12 @@ dependencies = [
 [[package]]
 name = "terminalib"
 version = "0.1.0"
-source = "git+https://github.com/acup1/terminalib.git?rev=02753b98a940111464a1ba30b54ece1eb67b5167#02753b98a940111464a1ba30b54ece1eb67b5167"
+source = "git+https://github.com/acup1/terminalib.git?rev=4de9f8ee9c15eecea58a2936c13eacc190b61ca7#4de9f8ee9c15eecea58a2936c13eacc190b61ca7"
 dependencies = [
  "base64 0.22.1",
  "libc",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1421,6 +1424,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "unicode-width"

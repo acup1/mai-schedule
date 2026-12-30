@@ -24,7 +24,7 @@
             cargoLock = {
               lockFile = ./Cargo.lock;
               outputHashes."terminalib-0.1.0" =
-                "sha256-jMHN7WG47ex/E/iZ1s+AnG4poEka60RxS6pteG42CFE=";
+                "sha256-CTHQiSxSgi32gGMeuYtkqerMAbjypoHVGcAyw/8wUU8=";
             };
             meta.mainProgram = "mai-schedule";
           };
